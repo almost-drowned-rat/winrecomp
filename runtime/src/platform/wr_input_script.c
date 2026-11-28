@@ -2,7 +2,7 @@
  * winrecomp runtime - scripted input for tests (WR_INPUT=<file>).
  *
  * Lines: "<ms> <key> [hold_ms]" - at <ms> after start press <key> (an SDL
- * scancode name: Return, Escape, Up, Down, Left, Right, Space, A, ...) for
+ * scancode name: Return, Escape, Up, Down, Left, Right, Space, A, ...; "_" for a space: Left_Ctrl) for
  * hold_ms (default 120). '#' starts a comment. The key reaches the guest both
  * as window messages and in DirectInput's keyboard state, like a real press.
  */
@@ -39,6 +39,9 @@ static void load(void)
         int n = sscanf(line, "%u %63s %u", &at, key, &hold);
         if (n < 2)
             continue;
+        for (char *u = key; *u; u++)
+            if (*u == '_')
+                *u = ' ';   /* "Left_Ctrl" = SDL's "Left Ctrl" (names with a space) */
         SDL_Scancode sc = SDL_GetScancodeFromName(key);
         if (sc == SDL_SCANCODE_UNKNOWN) {
             wr_log("input script: unknown key '%s'", key);
