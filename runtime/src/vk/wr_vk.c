@@ -93,6 +93,10 @@ static void destroy_swapchain_parts(void)
     }
 }
 
+#if defined(__ANDROID__)
+static int g_swap_win_w, g_swap_win_h;   /* the window size the swapchain was made for */
+#endif
+
 static int create_swapchain(void)
 {
     VkSurfaceCapabilitiesKHR caps;
@@ -109,6 +113,8 @@ static int create_swapchain(void)
     /* Android rule: identity transform, extent = window size (no rotation). */
     ext.width = (uint32_t)w;
     ext.height = (uint32_t)h;
+    g_swap_win_w = w;
+    g_swap_win_h = h;
 #endif
     if (ext.width < caps.minImageExtent.width) ext.width = caps.minImageExtent.width;
     if (ext.height < caps.minImageExtent.height) ext.height = caps.minImageExtent.height;
@@ -761,6 +767,18 @@ VkCommandBuffer wr_vk_frame_begin(void)
     }
     if (!g_vk.surface)
         return NULL;
+#if defined(__ANDROID__)
+    {   /* SUBOPTIMAL is ignored here (see present), and a rotation may not give OUT_OF_DATE either: the system turned
+         * the window (a device that ignores the landscape request, GTA 2 Android issue #3) - the old extent would be
+         * stretched over the new window. A changed window size needs a new swapchain. */
+        int w = 0, h = 0;
+        if (SDL_GetWindowSizeInPixels(g_win, &w, &h) && w > 0 && h > 0 && (w != g_swap_win_w || h != g_swap_win_h)) {
+            if (g_swap_win_w)
+                wr_log("vulkan: window %dx%d -> %dx%d, new swapchain", g_swap_win_w, g_swap_win_h, w, h);
+            g_vk.need_recreate = 1;
+        }
+    }
+#endif
     if (g_vk.need_recreate && !recreate_swapchain())
         return NULL;
     wr_vk_frame *f = &g_vk.frames[g_vk.frame];
