@@ -57,6 +57,7 @@ int  wr_pad_count(void);
 
 /* Scripted test input (WR_INPUT). */
 void wr_input_script_tick(void (*post_key)(uint8_t vk, uint8_t dik, int up));
+void wr_input_record(int sc, int up, int repeat);   /* WR_INPUT_RECORD */
 void wr_input_script_dik(uint8_t st[256]);
 
 /* Host windowing. wr_platform_init starts SDL video/events/gamepads once;

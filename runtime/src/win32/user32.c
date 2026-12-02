@@ -269,6 +269,7 @@ void w32_pump_events(X86Ctx *ctx)
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {
+            wr_input_record((int)e.key.scancode, e.type == SDL_EVENT_KEY_UP, e.key.repeat);
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat)
                 g_wr_screenshot_request = 1;   /* F12: the port saves the game picture */
             uint8_t vk, dik;

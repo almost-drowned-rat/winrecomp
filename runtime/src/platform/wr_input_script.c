@@ -83,3 +83,42 @@ void wr_input_script_dik(uint8_t st[256])
     for (int i = 0; i < 256; i++)
         st[i] |= g_dik_down[i];
 }
+
+/* WR_INPUT_RECORD=<file>: the player's keys as an input script (ms since start, the key, how long it was
+ * held), so a real run can be replayed with WR_INPUT. Called from the message pump on each key event. */
+void wr_input_record(int sc, int up, int repeat)
+{
+    static FILE *f;
+    static int tried;
+    static uint32_t down_at[SDL_SCANCODE_COUNT];
+    if (repeat || sc <= 0 || sc >= SDL_SCANCODE_COUNT)
+        return;
+    if (!tried) {
+        tried = 1;
+        const char *path = getenv("WR_INPUT_RECORD");
+        if (path && *path) {
+            f = fopen(path, "w");
+            if (f) {
+                fprintf(f, "# recorded with WR_INPUT_RECORD: ms key hold_ms\n");
+                wr_log("input record: %s", path);
+            }
+        }
+    }
+    if (!f)
+        return;
+    uint32_t now = (uint32_t)(wr_time_ns() / 1000000u);
+    if (!up) {
+        down_at[sc] = now ? now : 1;
+        return;
+    }
+    if (!down_at[sc])
+        return;
+    char name[64];
+    snprintf(name, sizeof name, "%s", SDL_GetScancodeName((SDL_Scancode)sc));
+    for (char *u = name; *u; u++)
+        if (*u == ' ')
+            *u = '_';   /* the reader turns '_' back into a space */
+    fprintf(f, "%u %s %u\n", down_at[sc], name, now - down_at[sc]);
+    fflush(f);
+    down_at[sc] = 0;
+}
