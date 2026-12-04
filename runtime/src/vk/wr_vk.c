@@ -477,7 +477,8 @@ int wr_vk_init(SDL_Window *window, int vsync)
         VkSemaphoreCreateInfo si = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &f->acquired), "semaphore");
         VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &f->rendered), "semaphore");
-        if (!wr_vk_buffer_create(&f->verts, 8u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 1))
+        /* 32 MB a frame (GTA 2 WEATHER 2026-12-04: tens of thousands of rain drops; 8 MB dropped polygons) */
+        if (!wr_vk_buffer_create(&f->verts, 32u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 1))
             return 0;
         if (!wr_vk_buffer_create(&f->upload, 16u << 20, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1))
             return 0;
