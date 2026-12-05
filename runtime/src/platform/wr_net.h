@@ -26,6 +26,7 @@
 #define WR_NET_MAX_MSG 65536      /* one reliable message */
 #define WR_NET_TIMEOUT_MS 8000
 #define WR_NET_NAME 32            /* player / session names, with the 0 */
+#define WR_NET_VER 24             /* the version text HELLO / TELL carry after the name, with the 0 */
 #define WR_NET_SDATA 512          /* the host's session data (game settings), passed to every guest */
 
 typedef struct wr_net wr_net;
@@ -52,7 +53,8 @@ typedef struct {
     char addr[48];          /* "192.168.1.20:27820" */
     char name[WR_NET_NAME];
     int players, max_players, started;
-    uint32_t build;
+    uint32_t build;         /* the game's network version (only equal ones play together) */
+    char ver[WR_NET_VER];   /* the host's version text ("v1.2.3"), "" from an older host */
     uint32_t age_ms;        /* since its last answer */
 } wr_net_lan_entry;
 
@@ -60,6 +62,9 @@ typedef struct {
 wr_net *wr_net_host(uint16_t port, const char *name, uint32_t build, int max_players, const void *sdata, int slen);
 wr_net *wr_net_join(const char *where, const char *name, uint32_t build);
 void wr_net_close(wr_net *n);   /* tells the others (BYE) */
+/* the version text sent beside the build number (HELLO, TELL): for the "please update" messages; set before host /
+ * join */
+void wr_net_set_version_text(const char *ver);
 
 int  wr_net_poll(wr_net *n, wr_net_event *ev);   /* 1 = an event in *ev; call until 0, every frame */
 int  wr_net_send(wr_net *n, int to, const void *data, int len, int reliable);   /* 0 = not sent */

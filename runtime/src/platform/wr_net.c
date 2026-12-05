@@ -2,7 +2,7 @@
  * winrecomp runtime - network play over UDP (GTA 2 M9.2, 2026-12-05). See wr_net.h.
  *
  * Datagram: u8 magic 'G', u8 magic '2', u8 protocol, u8 type, then the type's fields (little endian).
- *   HELLO    guest -> host   u32 build, u8 name[32]
+ *   HELLO    guest -> host   u32 build, u8 name[32], u8 ver[24] (2026-12-05; an older guest sends no ver)
  *   WELCOME  host -> guest   u8 your_id, u8 max, u16 slen, sdata, then per peer present: u8 id, u8 name[32]
  *   REFUSE   host -> guest   u8 reason, text
  *   PEER     host -> guests  u8 id, u8 on (1 joined / 0 left), u8 reason, u8 name[32]
@@ -11,7 +11,9 @@
  *   PING / PONG              u32 time (the sender's clock, echoed)
  *   BYE      either          -
  *   SDATA    host -> guests  sent as a reliable DATA from 0 with flag 8 (the session data)
- *   ASK / TELL (LAN)         ASK: -; TELL: u32 build, u8 players, u8 max, u8 started, u8 name[32]
+ *   ASK / TELL (LAN)         ASK: -; TELL: u32 build, u8 players, u8 max, u8 started, u8 pad, u8 name[32], u8 ver[24]
+ * "build" is the game's network version (GTA 2: GTA2_MP_PROTO), raised only when the world can differ; the ver
+ * texts only name the versions in the messages ("the host has v1.2.3, you have v1.2.1 - please update").
  *
  * Reliable: per link (host <-> one guest) a 16-bit sequence; each reliable datagram is acknowledged at once, resent
  * after RTO (from the measured round trip) until acknowledged; the receiver delivers in sequence order (out of order
@@ -552,6 +554,9 @@ static int peer_by_addr(wr_net *n, const struct sockaddr_in *a)
     return 0;
 }
 
+static char g_ver_text[WR_NET_VER] = "";
+void wr_net_set_version_text(const char *ver) { snprintf(g_ver_text, sizeof g_ver_text, "%s", ver ? ver : ""); }
+
 static void host_on_hello(wr_net *n, const struct sockaddr_in *from, const uint8_t *d, int len)
 {
     if (len < 4 + WR_NET_NAME)
@@ -560,14 +565,27 @@ static void host_on_hello(wr_net *n, const struct sockaddr_in *from, const uint8
     if (!id) {
         const char *why = NULL;
         int code = 0;
-        if (get32(d) != n->build)
-            why = "a different game version", code = WR_NET_FAIL_VERSION;
+        char vmsg[128];
+        if (get32(d) != n->build) {   /* the newer side has to update: say which */
+            char gv[WR_NET_VER] = "an older version";
+            if (len >= 4 + WR_NET_NAME + WR_NET_VER && d[4 + WR_NET_NAME]) {
+                memcpy(gv, d + 4 + WR_NET_NAME, WR_NET_VER);
+                gv[WR_NET_VER - 1] = 0;
+            }
+            const char *hv = g_ver_text[0] ? g_ver_text : "another version";
+            if (get32(d) < n->build)
+                snprintf(vmsg, sizeof vmsg, "The host has %s, you have %s - please update", hv, gv);
+            else
+                snprintf(vmsg, sizeof vmsg, "The host has %s, you have %s - the host needs to update", hv, gv);
+            why = vmsg, code = WR_NET_FAIL_VERSION;
+            wr_log("net: refused %s - network version %u, ours %u", gv, get32(d), n->build);
+        }
         else if (n->started)
             why = "the game has started", code = WR_NET_FAIL_STARTED;
         else if (wr_net_count(n) >= n->max)
             why = "the game is full", code = WR_NET_FAIL_FULL;
         if (why) {
-            uint8_t b[96];
+            uint8_t b[160];
             b[0] = (uint8_t)code;
             int l = snprintf((char *)b + 1, sizeof b - 1, "%s", why);
             send_small(n, from, T_REFUSE, b, 1 + l + 1);
@@ -639,13 +657,15 @@ static void on_packet(wr_net *n, const struct sockaddr_in *from, const uint8_t *
     if (type == T_ASK) {   /* LAN search */
         if (!n->host)
             return;
-        uint8_t t[8 + WR_NET_NAME];
+        uint8_t t[8 + WR_NET_NAME + WR_NET_VER];
         put32(t, n->build);
         t[4] = (uint8_t)wr_net_count(n);
         t[5] = (uint8_t)n->max;
         t[6] = (uint8_t)n->started;
         t[7] = 0;
         memcpy(t + 8, n->name, WR_NET_NAME);
+        memset(t + 8 + WR_NET_NAME, 0, WR_NET_VER);
+        memcpy(t + 8 + WR_NET_NAME, g_ver_text, strlen(g_ver_text));
         send_small(n, from, T_TELL, t, sizeof t);
         return;
     }
@@ -696,9 +716,11 @@ static void tick(wr_net *n)
             const char *t = "no answer from the host";
             ev_push(n, WR_NET_EV_FAILED, 0, WR_NET_FAIL_TIMEOUT, t, (int)strlen(t) + 1);
         } else if (now - n->hello_ms >= HELLO_MS) {
-            uint8_t b[4 + WR_NET_NAME];
+            uint8_t b[4 + WR_NET_NAME + WR_NET_VER];
             put32(b, n->build);
             memcpy(b + 4, n->name, WR_NET_NAME);
+            memset(b + 4 + WR_NET_NAME, 0, WR_NET_VER);
+            memcpy(b + 4 + WR_NET_NAME, g_ver_text, strlen(g_ver_text));
             send_small(n, &n->p[1].addr, T_HELLO, b, sizeof b);
             n->hello_ms = now;
         }
@@ -1021,6 +1043,10 @@ int wr_net_lan_list(wr_net_lan_entry *out, int max)
         e->started = d[10];
         memcpy(e->name, d + 12, WR_NET_NAME);
         e->name[WR_NET_NAME - 1] = 0;
+        if (r >= 4 + 8 + WR_NET_NAME + WR_NET_VER) {
+            memcpy(e->ver, d + 12 + WR_NET_NAME, WR_NET_VER);
+            e->ver[WR_NET_VER - 1] = 0;
+        }
         g_lan_list[slot].on = 1;
         g_lan_list[slot].seen_ms = now;
     }
