@@ -66,8 +66,13 @@ typedef struct pkt {        /* a reliable datagram waiting for its ACK */
     uint16_t seq;
     uint32_t sent_ms, first_ms;
     int len;
+    int sent;               /* 0: waits for room in the send window */
     uint8_t d[DGRAM + 16];
 } pkt;
+
+/* reliable datagrams on the way at once per link: below the receiver's window (WIN), so nothing is sent that it
+ * must throw away; more waits in the queue (a big burst came through only by slow resends: Linux test 12-05) */
+#define SEND_WIN 256
 
 typedef struct {
     int on;
@@ -76,7 +81,8 @@ typedef struct {
     uint32_t last_rx_ms, last_ping_ms;
     int rtt;                   /* smoothed, ms; -1 none yet */
     uint16_t tx_seq, rx_next;
-    pkt *unacked;
+    pkt *unacked;              /* in order; the ones not sent yet (sent 0) are at the end */
+    int inflight;              /* sent, not acknowledged */
     /* receive window: datagrams ahead of rx_next */
     uint8_t *win[WIN];
     int win_len[WIN];
@@ -318,10 +324,15 @@ static void link_send_data(wr_net *n, peer *l, int from, int to, int flags, cons
     k->len = o + len;
     k->seq = seq;
     k->sent_ms = k->first_ms = wr_time_ms();
-    raw_send(n, &l->addr, k->d, k->len);
     if (!(flags & F_REL)) {
+        raw_send(n, &l->addr, k->d, k->len);
         free(k);
         return;
+    }
+    k->sent = l->inflight < SEND_WIN;
+    if (k->sent) {
+        raw_send(n, &l->addr, k->d, k->len);
+        l->inflight++;
     }
     k->next = NULL;
     pkt **pp = &l->unacked;   /* keep the order: resends go oldest first */
@@ -356,6 +367,7 @@ static void peer_clear(peer *l)
         l->unacked = k->next;
         free(k);
     }
+    l->inflight = 0;
     for (int i = 0; i < WIN; i++) {
         free(l->win[i]);
         l->win[i] = NULL;
@@ -519,10 +531,13 @@ static void on_ack(peer *l, uint16_t seq)
     for (pkt **pp = &l->unacked; *pp; pp = &(*pp)->next)
         if ((*pp)->seq == seq) {
             pkt *k = *pp;
+            if (!k->sent)
+                return;   /* cannot be: not sent yet */
             if (k->sent_ms == k->first_ms) {   /* not resent: a clean round-trip sample */
                 int r = (int)(now - k->sent_ms);
                 l->rtt = l->rtt < 0 ? r : (l->rtt * 7 + r) / 8;
             }
+            l->inflight--;
             *pp = k->next;
             free(k);
             return;
@@ -709,12 +724,20 @@ static void tick(wr_net *n)
         if (rto > 1000)
             rto = 1000;
         int burst = 0;
-        for (pkt *k = l->unacked; k && burst < 64; k = k->next)
-            if (now - k->sent_ms >= rto) {
+        for (pkt *k = l->unacked; k; k = k->next) {
+            if (!k->sent) {   /* room in the window again: the queue goes out */
+                if (l->inflight >= SEND_WIN)
+                    break;
+                raw_send(n, &l->addr, k->d, k->len);
+                k->sent = 1;
+                k->sent_ms = k->first_ms = now;
+                l->inflight++;
+            } else if (now - k->sent_ms >= rto && burst < SEND_WIN) {
                 raw_send(n, &l->addr, k->d, k->len);
                 k->sent_ms = now;
                 burst++;
             }
+        }
     }
 }
 
