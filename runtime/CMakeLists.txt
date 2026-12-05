@@ -15,6 +15,7 @@ add_library(winrecomp_rt STATIC
     src/platform/wr_keys.c
     src/platform/wr_input_script.c
     src/platform/wr_pad.c
+    src/platform/wr_net.c
     src/win32/kernel32.c
     src/win32/user32.c
     src/win32/dinput8.c
@@ -59,6 +60,17 @@ target_link_libraries(winrecomp_rt PUBLIC SDL3::SDL3 xbox_shaderpack m)
 # Threads: pthreads + nanosleep (winpthreads on llvm-mingw, libc on Linux)
 find_package(Threads REQUIRED)
 target_link_libraries(winrecomp_rt PUBLIC Threads::Threads)
+if(WIN32)
+    target_link_libraries(winrecomp_rt PUBLIC ws2_32)   # wr_net (UDP)
+endif()
+# wr_net loopback test (no SDL, no game): host + 3 guests with simulated loss/lag
+add_executable(wr_test_net EXCLUDE_FROM_ALL tests/test_net.c src/platform/wr_net.c)
+target_include_directories(wr_test_net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../templates/runtime)
+target_compile_definitions(wr_test_net PRIVATE WR_NET_STANDALONE)
+if(WIN32)
+    target_link_libraries(wr_test_net PRIVATE ws2_32)
+endif()
 find_path(WR_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include")
 if(WR_VULKAN_INCLUDE_DIR)
     target_include_directories(winrecomp_rt SYSTEM PUBLIC ${WR_VULKAN_INCLUDE_DIR})
