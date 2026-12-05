@@ -173,10 +173,85 @@ static void on_signal(int sig, siginfo_t *si, void *uc)
 }
 #endif
 
+#if defined(_WIN32)
+/* Windows watchdog (WR_WATCHDOG=<s>, off by default here: the main thread is suspended for a moment): when the
+ * heartbeat stops, the main thread's pc and the exe addresses on its stack (return sites, newest first) as
+ * exe+offset - map them with llvm-nm on a build with symbols */
+static HANDLE g_main_h;
+static void win_where(void)
+{
+    if (SuspendThread(g_main_h) == (DWORD)-1)
+        return;
+    CONTEXT c;
+    memset(&c, 0, sizeof c);
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (GetThreadContext(g_main_h, &c)) {
+        HMODULE exe = GetModuleHandleA(NULL);
+        uintptr_t lo = (uintptr_t)exe, hi = lo + 0x10000000u;   /* the image is smaller than 256 MB */
+        char line[512];
+        int o = snprintf(line, sizeof line, "WATCHDOG: main thread pc exe+0x%llx; stack:",
+                         (unsigned long long)(c.Rip - lo));
+        const uintptr_t *sp = (const uintptr_t *)c.Rsp;
+        int n = 0;
+        for (int i = 0; i < 4096 && n < 24; i++) {
+            MEMORY_BASIC_INFORMATION mi;
+            if ((i & 511) == 0 && (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT))
+                break;
+            uintptr_t v = sp[i];
+            if (v > lo + 0x1000 && v < hi) {
+                o += snprintf(line + o, sizeof line - (size_t)o, " %llx", (unsigned long long)(v - lo));
+                n++;
+                if (o > (int)sizeof line - 24)
+                    break;
+            }
+        }
+        wr_log("%s", line);
+    }
+    ResumeThread(g_main_h);
+}
+
+static DWORD WINAPI win_watchdog(LPVOID arg)
+{
+    int secs = (int)(intptr_t)arg, still = 0, reported = 0;
+    uint32_t last = wr_heartbeat;
+    const char *se = getenv("WR_WATCHDOG_SAMPLE");   /* also a look every n s, stuck or not (hunting a loop) */
+    int sample = se && *se ? atoi(se) : 0, tick = 0;
+    for (;;) {
+        Sleep(1000);
+        if (sample > 0 && ++tick % sample == 0) {
+            wr_log("WATCHDOG: sample (heartbeat %u)", (unsigned)wr_heartbeat);
+            win_where();
+        }
+        uint32_t now = wr_heartbeat;
+        if (now != last) {
+            last = now;
+            still = reported = 0;
+            continue;
+        }
+        if (++still >= secs && reported < 3 && still % secs == 0) {   /* three looks, secs apart */
+            wr_log("WATCHDOG: no message loop / flip for %d s", still);
+            win_where();
+            reported++;
+        }
+    }
+    return 0;
+}
+#endif
+
 void wr_crash_init(void)
 {
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_exception);
+    {
+        const char *w = getenv("WR_WATCHDOG");
+        int secs = w && *w ? atoi(w) : 0;
+        if (secs > 0 && DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main_h,
+                                        0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            HANDLE t = CreateThread(NULL, 0, win_watchdog, (LPVOID)(intptr_t)secs, 0, NULL);
+            if (t)
+                CloseHandle(t);
+        }
+    }
 #else
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

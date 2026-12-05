@@ -459,6 +459,44 @@ static void pump(void)
 
 void wr_dplay_pump(void) { pump(); }
 
+/* WR_DPLAY_STATS=1: every 2 s a line (receive calls / messages, sends, queue), and when no message came for 5 s
+ * while the game keeps asking, the guest stack once ("GS" lines for tools/stackwalk.py) - finds a stuck lockstep */
+static struct { uint32_t t, rcalls, rmsgs, sends, sbytes, last_msg; int dumped; } g_st;
+static void stats(X86Ctx *ctx, int got)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("WR_DPLAY_STATS") != NULL;
+    if (!on)
+        return;
+    uint32_t now = wr_time_ms();
+    if (!g_st.t)
+        g_st.t = g_st.last_msg = now;
+    if (got > 0) {
+        g_st.rmsgs++;
+        g_st.last_msg = now;
+        g_st.dumped = 0;
+    }
+    if (got >= 0)
+        g_st.rcalls++;
+    if (now - g_st.last_msg > 5000 && !g_st.dumped) {
+        g_st.dumped = 1;
+        wr_log("dplay: no message for 5 s (players %d), guest stack:", S.net ? wr_net_count(S.net) : 0);
+        uint32_t esp = ctx->r_esp;
+        for (int i = 0; i < 96; i++)
+            wr_log("GS %08X %08X", esp + 4u * (uint32_t)i, wr_rd32(esp + 4u * (uint32_t)i));
+    }
+    if (now - g_st.t >= 2000) {
+        int q = 0;
+        for (qmsg *m = q_head; m; m = m->next)
+            q++;
+        wr_log("dplay: 2 s: receive %u calls %u msgs, send %u (%u bytes), queue %d, players %d", g_st.rcalls,
+               g_st.rmsgs, g_st.sends, g_st.sbytes, q, S.net ? wr_net_count(S.net) : 0);
+        g_st.t = now;
+        g_st.rcalls = g_st.rmsgs = g_st.sends = g_st.sbytes = 0;
+    }
+}
+
 static void session_reset(void)
 {
     if (S.net && S.host)
@@ -490,14 +528,20 @@ static void sess_refresh(void)
         wr_net_lan_start();
         g_lan_on = 1;
     }
-    if (g_target[0])
+    char want[64] = "";
+    if (g_target[0]) {   /* one host: only that one is listed ("a.b.c.d:port" as the LAN list writes it) */
         wr_net_lan_add(g_target);
+        if (!wr_net_code_parse(g_target, want, sizeof want))
+            SDL_snprintf(want, sizeof want, strchr(g_target, ':') ? "%s" : "%s:27820", g_target);
+    }
     wr_net_lan_entry e[SESS_MAX];
     int n = wr_net_lan_list(e, SESS_MAX);
     g_nsess = 0;
     for (int i = 0; i < n; i++) {
         if (e[i].build != g_build)
             continue;   /* another version: not listed (the join would be refused) */
+        if (want[0] && strcmp(e[i].addr, want))
+            continue;
         g_sess[g_nsess].e = e[i];
         g_sess[g_nsess].key = addr_key(e[i].addr);
         g_nsess++;
@@ -732,19 +776,23 @@ WR_HANDLER(dp_EnumSessions)
     (void)base;
     uint32_t cb = WR_ARG(3), uctx = WR_ARG(4), flags = WR_ARG(5);
     sess_refresh();
-    uint32_t mem = wr_heap_alloc(0x50 + NAMEW * 2 + 8, 1), to = mem + 0x50 + NAMEW * 2;
-    wr_wr32(to, 1000);
+    /* one descriptor + name per list place, kept for good: the game keeps the name pointers of its copies */
+    static uint32_t s_desc[SESS_MAX], s_to;
+    if (!s_to)
+        s_to = wr_galloc(4);
+    wr_wr32(s_to, 1000);
     for (int i = 0; i < g_nsess; i++) {
-        sess_desc(mem, mem + 0x50, i);
-        uint32_t args[4] = { mem, to, 0, uctx };
+        if (!s_desc[i])
+            s_desc[i] = wr_galloc(0x50 + NAMEW * 2);
+        sess_desc(s_desc[i], s_desc[i] + 0x50, i);
+        uint32_t args[4] = { s_desc[i], s_to, 0, uctx };
         if (!wr_call_guest(ctx, cb, 4, args))
             break;
     }
     if (!(flags & DPENUMSESSIONS_ASYNC)) {
-        uint32_t args[4] = { 0, to, DPESC_TIMEDOUT, uctx };
+        uint32_t args[4] = { 0, s_to, DPESC_TIMEDOUT, uctx };
         wr_call_guest(ctx, cb, 4, args);
     }
-    wr_heap_free(mem);
     WR_RET(DP_OK, 6);
 }
 
@@ -863,8 +911,14 @@ WR_HANDLER(dp_Receive)
     uint32_t pfrom = WR_ARG(1), pto = WR_ARG(2), data = WR_ARG(4), psize = WR_ARG(5);
     pump();
     qmsg *m = q_head;
-    if (!m)
+    stats(ctx, m != NULL);
+    static uint32_t empty;   /* the game waits for the others' input by asking again at once (a busy loop) */
+    if (!m) {
+        if (++empty >= 32)
+            wr_sleep_ns(250000ull);   /* 0.25 ms: 4000 looks a second instead of ~750000 */
         WR_RET(DPERR_NOMESSAGES, 6);
+    }
+    empty = 0;
     if (!psize)
         WR_RET(DPERR_INVALIDPARAMS, 6);
     uint32_t need;
@@ -970,6 +1024,9 @@ WR_HANDLER(dp_Send)
     if (size)
         memcpy(b + 5, wr_ptr(data), size);
     int ok = wr_net_send(S.net, peer, b, (int)size + 5, (flags & DPSEND_GUARANTEED) != 0);
+    g_st.sends++;
+    g_st.sbytes += size;
+    stats(ctx, -1);
     if (b != stackbuf)
         free(b);
     pump();
@@ -1008,7 +1065,8 @@ WR_HANDLER(dp_EnumConnections)
     (void)base;
     uint32_t cb = WR_ARG(2), uctx = WR_ARG(3);
     static const uint16_t nm[] = { 'I','n','t','e','r','n','e','t',' ','T','C','P','/','I','P',' ','C','o','n','n','e','c','t','i','o','n',0 };
-    uint32_t mem = wr_heap_alloc(16 + 40 + 0x10 + sizeof nm, 1);
+    /* kept for good (the game may keep the pointers it is shown); two copies: TCP/IP, IPX */
+    uint32_t mem = wr_galloc(16 + 40 + 0x10 + sizeof nm);
     memcpy(wr_ptr(mem), k_sp_tcpip, 16);
     uint32_t conn = mem + 16;   /* an address: {DPAID_ServiceProvider, 16, sp guid} */
     static const uint8_t k_aid_sp[16] = { 0xC0, 0x6C, 0xB1, 0x07, 0x0F, 0x7C, 0xCF, 0x11, 0x9C, 0x4E, 0x00, 0xA0, 0xC9, 0x05, 0x42, 0x5E };
@@ -1023,7 +1081,14 @@ WR_HANDLER(dp_EnumConnections)
     wr_wr32(dn + 12, 0);
     uint32_t args[6] = { mem, conn, 36, dn, 0, uctx };
     wr_call_guest(ctx, cb, 6, args);
-    wr_heap_free(mem);
+    /* the same connection once more as IPX: a game without a saved choice looks for IPX first (GTA 2 does) */
+    static const uint8_t k_sp_ipx[16] = { 0x00, 0xC4, 0x5B, 0x68, 0x2C, 0x9D, 0xCF, 0x11, 0xA9, 0xCD, 0x00, 0xAA, 0x00, 0x68, 0x86, 0xE3 };
+    uint32_t m2 = wr_galloc(16 + 40);
+    memcpy(wr_ptr(m2), k_sp_ipx, 16);
+    memcpy(wr_ptr(m2 + 16), wr_ptr(conn), 20);
+    memcpy(wr_ptr(m2 + 36), k_sp_ipx, 16);
+    uint32_t args2[6] = { m2, m2 + 16, 36, dn, 0, uctx };
+    wr_call_guest(ctx, cb, 6, args2);
     WR_RET(DP_OK, 5);
 }
 
