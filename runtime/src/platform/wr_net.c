@@ -915,9 +915,31 @@ static uint32_t g_lan_ask_ms;
 #define LAN_MAX 32
 static struct { wr_net_lan_entry e; uint32_t seen_ms; int on; } g_lan_list[LAN_MAX];
 
+static struct sockaddr_in g_lan_extra[4];
+static int g_lan_nextra;
+
+void wr_net_lan_add(const char *where)
+{
+    char buf[64];
+    struct sockaddr_in a;
+    if (wr_net_code_parse(where, buf, sizeof buf))
+        where = buf;
+    if (!addr_parse(where, &a))
+        return;
+    for (int i = 0; i < g_lan_nextra; i++)
+        if (addr_eq(&g_lan_extra[i], &a))
+            return;
+    if (g_lan_nextra < 4)
+        g_lan_extra[g_lan_nextra++] = a;
+    else
+        g_lan_extra[3] = a;
+}
+
 static void lan_ask(void)
 {
     uint8_t d[4] = { 'G', '2', PROTO, T_ASK };
+    for (int i = 0; i < g_lan_nextra; i++)
+        sendto(g_lan, (const char *)d, 4, 0, (const struct sockaddr *)&g_lan_extra[i], sizeof g_lan_extra[i]);
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
@@ -1003,6 +1025,7 @@ void wr_net_lan_stop(void)
     if (g_lan != SOCK_BAD)
         sock_close(g_lan);
     g_lan = SOCK_BAD;
+    g_lan_nextra = 0;
 }
 
 /* ---- join codes -------------------------------------------------------------------------------------------- */

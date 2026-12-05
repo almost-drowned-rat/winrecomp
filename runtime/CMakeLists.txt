@@ -16,10 +16,12 @@ add_library(winrecomp_rt STATIC
     src/platform/wr_input_script.c
     src/platform/wr_pad.c
     src/platform/wr_net.c
+    src/platform/wr_net_nat.c
     src/win32/kernel32.c
     src/win32/user32.c
     src/win32/dinput8.c
     src/win32/misc.c
+    src/win32/dplay.c
     src/libs/miles_bink_silent.c
     src/libs/miles.c
     src/vk/wr_vk.c

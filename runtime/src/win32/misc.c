@@ -467,6 +467,14 @@ WR_HANDLER(o_CoCreateInstance)
     if (ppv)
         wr_wr32(ppv, 0);
     const uint8_t *g = (const uint8_t *)wr_ptr(clsid);
+    /* CLSID_DirectPlay {D1EB6D20-8923-11D0-9D97-00A0C90A43CB}: our DirectPlay 3 over UDP (dplay.c) */
+    static const uint8_t k_clsid_dp[16] = { 0x20, 0x6D, 0xEB, 0xD1, 0x23, 0x89, 0xD0, 0x11,
+                                            0x9D, 0x97, 0x00, 0xA0, 0xC9, 0x0A, 0x43, 0xCB };
+    if (!memcmp(g, k_clsid_dp, 16)) {
+        if (ppv)
+            wr_wr32(ppv, wr_dplay_object());
+        WR_RET(0, 5);
+    }
     wr_log("CoCreateInstance({%02X%02X%02X%02X-...}): class not registered", g[3], g[2], g[1], g[0]);
     WR_RET(0x80040154u, 5);   /* REGDB_E_CLASSNOTREG */
 }
@@ -608,24 +616,25 @@ WR_HANDLER(v_VerQueryValueA)
 
 WR_HANDLER(m_timeGetTime) { (void)base; WR_RET(wr_time_ms(), 0); }
 
-/* ---- DPLAYX: no DirectPlay (network play comes with M9) ------------------------- */
+/* ---- DPLAYX: DirectPlay 3 over our UDP layer (dplay.c, M9) ---------------------- */
 
+/* DirectPlayCreate(lpGUID sp, LPDIRECTPLAY *out, IUnknown *outer): GTA 2 uses it only with the modem service
+ * provider to list modems - there are none */
 WR_HANDLER(dp_DirectPlayCreate)
 {
     (void)base;
     if (WR_ARG(1))
         wr_wr32(WR_ARG(1), 0);
-    wr_log("DirectPlayCreate: not available");
     WR_RET(0x88770078u, 3);   /* DPERR_UNAVAILABLE */
 }
 
+/* DirectPlayLobbyCreateA/W(guid, out, outer, data, size) */
 WR_HANDLER(dp_DirectPlayLobbyCreateA)
 {
     (void)base;
     if (WR_ARG(1))
-        wr_wr32(WR_ARG(1), 0);
-    wr_log("DirectPlayLobbyCreate: not available");
-    WR_RET(0x88770078u, 5);
+        wr_wr32(WR_ARG(1), wr_dplay_lobby_object());
+    WR_RET(0, 5);
 }
 
 /* ---- tables -------------------------------------------------------------------------- */

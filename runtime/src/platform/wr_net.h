@@ -78,11 +78,20 @@ uint16_t wr_net_port(const wr_net *n);
 int  wr_net_lan_start(void);
 int  wr_net_lan_list(wr_net_lan_entry *out, int max);
 void wr_net_lan_stop(void);
+/* also ask this address ("host:port" or a code) every second - a host on the internet appears in the same list */
+void wr_net_lan_add(const char *where);
 
 /* join codes: an IPv4 address and port as "XXXXX-XXXXX-X" (Crockford base 32, a check letter) and back */
 int  wr_net_code_make(const char *addr, char *out, size_t cap);
 int  wr_net_code_parse(const char *code, char *addr, size_t cap);
 /* this machine's LAN address ("192.168.1.20"), for the host's screen */
 int  wr_net_local_addr(char *out, size_t cap);
+
+/* the host's way in from the internet (wr_net_nat.c): a background thread tries UPnP, then NAT-PMP, and asks STUN
+   for the public address. nat_state never blocks; pub = "203.0.113.7:27820" for the join code. */
+enum { WR_NET_NAT_NONE, WR_NET_NAT_WORKING, WR_NET_NAT_OPEN /* port mapped */, WR_NET_NAT_CLOSED /* address only */ };
+void wr_net_nat_start(uint16_t port);
+int  wr_net_nat_state(char *pub, size_t cap, char *method, size_t mcap);
+void wr_net_nat_stop(void);   /* removes the mapping */
 
 #endif

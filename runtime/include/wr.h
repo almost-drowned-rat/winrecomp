@@ -161,6 +161,17 @@ wr_module *wr_pe_load_dll(const char *host_path, const char *name, const wr_expo
 /* Run DllMain(DLL_PROCESS_ATTACH) of every lifted DLL (wr_run does it). */
 void wr_pe_attach_dlls(X86Ctx *ctx);
 
+/* ---- DirectPlay over UDP (win32/dplay.c) ------------------------------------- */
+
+uint32_t wr_dplay_object(void);         /* the guest IDirectPlay3W object */
+uint32_t wr_dplay_lobby_object(void);   /* the guest IDirectPlayLobby2W object */
+void wr_dplay_set_build(uint32_t build);        /* only the same build can join */
+void wr_dplay_set_target(const char *addr);     /* a host address or join code for the session list, "" = LAN */
+void wr_dplay_pump(void);                       /* the network, when the game does not call DirectPlay */
+int  wr_dplay_session_count(void);
+int  wr_dplay_is_open(void);
+uint16_t wr_dplay_port(void);                   /* the host's UDP port, 0 = not hosting */
+
 /* ---- calling into the guest ------------------------------------------------ */
 
 /* Call guest code at va as stdcall/cdecl with n 32-bit arguments (args[0]
