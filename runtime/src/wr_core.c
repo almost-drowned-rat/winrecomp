@@ -8,6 +8,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -170,6 +171,10 @@ void wr_log_init(void)
         dup2(fds[1], 2);
         close(fds[1]);
         g_cap_r = fds[0];
+        /* wr_restart's execv must not hand the capture pipe and the terminal copy on (see wr_restart) */
+        fcntl(g_cap_r, F_SETFD, FD_CLOEXEC);
+        if (g_term_fd > 2)
+            fcntl(g_term_fd, F_SETFD, FD_CLOEXEC);
         setvbuf(stdout, NULL, _IOLBF, 0);
         pthread_t th;
         if (pthread_create(&th, NULL, log_capture, NULL) == 0)
@@ -549,6 +554,13 @@ void wr_restart(void)
 #elif defined(__ANDROID__)
     exit(0);   /* M8: the activity restarts the game */
 #else
+    /* stdout / stderr point at the log capture pipe, whose reader thread dies with the exec: give them back
+     * the terminal first, or the new process writes into a pipe nobody reads and blocks once 64 KB are in
+     * (seen in a network game, ~30 s after the restart) */
+    if (g_term_fd > 2) {
+        dup2(g_term_fd, 1);
+        dup2(g_term_fd, 2);
+    }
     if (g_argv)
         execv("/proc/self/exe", g_argv);
     wr_log("restart: exec failed, exiting");
