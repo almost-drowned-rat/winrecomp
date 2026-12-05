@@ -81,9 +81,16 @@ void wr_net_lan_stop(void);
 /* also ask this address ("host:port" or a code) every second - a host on the internet appears in the same list */
 void wr_net_lan_add(const char *where);
 
-/* join codes: an IPv4 address and port as "XXXXX-XXXXX-X" (Crockford base 32, a check letter) and back */
+/* join codes: an IPv4 address and port as "XXXX-XXXX-XXXX" (Crockford base 32, a check letter) and back */
 int  wr_net_code_make(const char *addr, char *out, size_t cap);
 int  wr_net_code_parse(const char *code, char *addr, size_t cap);
+/* symbol codes: WR_NET_SYM_PLACES symbols of WR_NET_SYM_COUNT (the game shows its own pictures for 0..30). They carry
+   an IPv4 address, the port as WR_NET_PORT + 0..7 and a 4-bit check; make returns 0 when the port is outside that
+   range (then only the long code works) */
+#define WR_NET_SYM_COUNT 31
+#define WR_NET_SYM_PLACES 8
+int  wr_net_sym_make(const char *addr, uint8_t out[WR_NET_SYM_PLACES]);
+int  wr_net_sym_parse(const uint8_t sym[WR_NET_SYM_PLACES], char *addr, size_t cap);
 /* this machine's LAN address ("192.168.1.20"), for the host's screen */
 int  wr_net_local_addr(char *out, size_t cap);
 

@@ -74,10 +74,33 @@ int main(void)
 {
     char code[32], back[64];
     CHECK(wr_net_code_make("192.168.1.20:27820", code, sizeof code), "code_make");
+    CHECK(strlen(code) == 14 && code[4] == '-' && code[9] == '-', "code as XXXX-XXXX-XXXX: %s", code);
+    CHECK(!wr_net_code_parse("1111-1111-2222", back, sizeof back), "a made-up code must fail");
     CHECK(wr_net_code_parse(code, back, sizeof back) && !strcmp(back, "192.168.1.20:27820"), "code round trip %s", back);
     code[3] = code[3] == 'A' ? 'B' : 'A';
     CHECK(!wr_net_code_parse(code, back, sizeof back), "a wrong letter must fail");
     printf("code ok\n");
+    uint8_t sym[WR_NET_SYM_PLACES];
+    const char *sa[] = { "203.0.113.7:27827", "255.255.255.255:27820", "0.0.0.0:27820", "10.1.2.3:27823" };
+    for (int i = 0; i < 4; i++) {
+        CHECK(wr_net_sym_make(sa[i], sym), "sym_make %s", sa[i]);
+        CHECK(wr_net_sym_parse(sym, back, sizeof back) && !strcmp(back, sa[i]), "sym round trip %s", back);
+    }
+    CHECK(!wr_net_sym_make("203.0.113.7:40000", sym), "a port outside the range has no symbol code");
+    int caught = 0, tries = 0;
+    wr_net_sym_make("192.168.1.20:27820", sym);
+    for (int p = 0; p < WR_NET_SYM_PLACES; p++)   /* every single wrong symbol: most must fail */
+        for (int s = 0; s < WR_NET_SYM_COUNT; s++) {
+            uint8_t t[WR_NET_SYM_PLACES];
+            memcpy(t, sym, sizeof t);
+            if (t[p] == s)
+                continue;
+            t[p] = (uint8_t)s;
+            tries++;
+            caught += !wr_net_sym_parse(t, back, sizeof back);
+        }
+    CHECK(caught * 10 >= tries * 8, "wrong symbols caught %d of %d", caught, tries);
+    printf("symbols ok (%d of %d single mistakes caught)\n", caught, tries);
 
 #ifdef _WIN32
     _putenv("WR_NET_SIM_LOSS=15");

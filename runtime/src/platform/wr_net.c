@@ -1065,23 +1065,29 @@ static int b32_val(char c)
     return c && p ? (int)(p - k_b32) : -1;
 }
 
-/* 48 bits (address, port) + a 7-bit check = 55 bits = 11 letters: XXXXX-XXXXX-X */
+/* 48 bits (address, port) + a 12-bit check = 60 bits = 12 letters: XXXX-XXXX-XXXX (three fours: maintainer
+ * 2026-12-05); the 11-letter codes of before (a 7-bit check) are still read */
+static uint32_t code_check(uint64_t v, int bits)
+{
+    uint32_t c = 0, m = (1u << bits) - 1;
+    for (int i = 0; i < 6; i++)
+        c = (c * (bits == 7 ? 31u : 131u) + (uint32_t)((v >> (8 * i)) & 0xFF)) & m;
+    return c;
+}
+
 int wr_net_code_make(const char *addr, char *out, size_t cap)
 {
     struct sockaddr_in a;
-    if (!addr_parse(addr, &a) || cap < 14)
+    if (!addr_parse(addr, &a) || cap < 15)
         return 0;
     uint64_t v = (uint64_t)ntohl(a.sin_addr.s_addr) << 16 | ntohs(a.sin_port);
-    uint32_t chk = 0;
-    for (int i = 0; i < 6; i++)
-        chk = (chk * 31 + (uint32_t)((v >> (8 * i)) & 0xFF)) & 0x7F;
-    v = v << 7 | chk;
-    char t[11];
-    for (int i = 10; i >= 0; i--) {
+    v = v << 12 | code_check(v, 12);
+    char t[12];
+    for (int i = 11; i >= 0; i--) {
         t[i] = k_b32[v & 31];
         v >>= 5;
     }
-    snprintf(out, cap, "%.5s-%.5s-%c", t, t + 5, t[10]);
+    snprintf(out, cap, "%.4s-%.4s-%.4s", t, t + 4, t + 8);
     return 1;
 }
 
@@ -1093,23 +1099,68 @@ int wr_net_code_parse(const char *code, char *addr, size_t cap)
         if (*c == '-' || *c == ' ')
             continue;
         int d = b32_val(*c);
-        if (d < 0)
+        if (d < 0 || n >= 12)
             return 0;
         v = v << 5 | (uint64_t)d;
         n++;
     }
-    if (n != 11)
+    int bits = n == 12 ? 12 : n == 11 ? 7 : 0;
+    if (!bits)
         return 0;
-    uint32_t chk = (uint32_t)(v & 0x7F);
-    v >>= 7;
-    uint32_t c2 = 0;
-    for (int i = 0; i < 6; i++)
-        c2 = (c2 * 31 + (uint32_t)((v >> (8 * i)) & 0xFF)) & 0x7F;
-    if (c2 != chk)
+    uint32_t chk = (uint32_t)(v & ((1u << bits) - 1));
+    v >>= bits;
+    if (code_check(v, bits) != chk)
         return 0;
     uint32_t ip = (uint32_t)(v >> 16);
     snprintf(addr, cap, "%u.%u.%u.%u:%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
              (unsigned)(v & 0xFFFF));
+    return 1;
+}
+
+/* symbol codes (maintainer 2026-12-05: 8 symbols of 31, no server): (address << 3 | port - WR_NET_PORT) << 4 | check
+ * = 39 bits < 31^8, written in base 31, the first symbol the highest */
+static uint32_t sym_check(uint64_t v)
+{
+    uint32_t c = 0;
+    for (int i = 0; i < 5; i++)
+        c = c * 31 + (uint32_t)((v >> (8 * i)) & 0xFF);
+    return (c ^ c >> 4 ^ c >> 8 ^ c >> 12) & 15;
+}
+
+int wr_net_sym_make(const char *addr, uint8_t out[WR_NET_SYM_PLACES])
+{
+    struct sockaddr_in a;
+    if (!addr_parse(addr, &a))
+        return 0;
+    int k = (int)ntohs(a.sin_port) - WR_NET_PORT;
+    if (k < 0 || k > 7)
+        return 0;
+    uint64_t v = (uint64_t)ntohl(a.sin_addr.s_addr) << 3 | (uint64_t)k;
+    v = v << 4 | sym_check(v);
+    for (int i = WR_NET_SYM_PLACES - 1; i >= 0; i--) {
+        out[i] = (uint8_t)(v % WR_NET_SYM_COUNT);
+        v /= WR_NET_SYM_COUNT;
+    }
+    return 1;
+}
+
+int wr_net_sym_parse(const uint8_t sym[WR_NET_SYM_PLACES], char *addr, size_t cap)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < WR_NET_SYM_PLACES; i++) {
+        if (sym[i] >= WR_NET_SYM_COUNT)
+            return 0;
+        v = v * WR_NET_SYM_COUNT + sym[i];
+    }
+    if (v >> 39)
+        return 0;
+    uint32_t chk = (uint32_t)(v & 15);
+    v >>= 4;
+    if (sym_check(v) != chk)
+        return 0;
+    uint32_t ip = (uint32_t)(v >> 3);
+    snprintf(addr, cap, "%u.%u.%u.%u:%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
+             (unsigned)(WR_NET_PORT + (v & 7)));
     return 1;
 }
 

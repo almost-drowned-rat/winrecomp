@@ -21,6 +21,7 @@ extern wr_dik_hook_fn g_wr_dik_hook;
 void wr_pad_keyboard_as_pad(int on);
 int  wr_pad_keyboard_is_pad(void);
 int  wr_pad_keyboard_takes(int sdl_scancode);
+void wr_pad_keyboard_enter_free(int on);   /* Enter / keypad Enter stay plain keys (not START) */
 extern int g_wr_mouse_wheel;   /* mouse wheel steps (up +), a port clears it */
 int  wr_key_vk_down(uint8_t vk);
 

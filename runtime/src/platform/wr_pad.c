@@ -37,13 +37,23 @@ static const struct { int sc, ctl; } k_kb_pad[] = {
 void wr_pad_keyboard_as_pad(int on) { g_kb_pad = on != 0; }
 int wr_pad_keyboard_is_pad(void) { return g_kb_pad; }
 
+/* Enter / keypad Enter left out of the keyboard pad (no START): they stay plain keys (GTA 2: Esc pauses, Enter
+ * confirms in the menus) */
+static int g_kb_pad_no_enter;
+void wr_pad_keyboard_enter_free(int on) { g_kb_pad_no_enter = on != 0; }
+
+static int kb_pad_entry_on(size_t i)
+{
+    return !(g_kb_pad_no_enter && (k_kb_pad[i].sc == SDL_SCANCODE_RETURN || k_kb_pad[i].sc == SDL_SCANCODE_KP_ENTER));
+}
+
 /* 1 if SDL scancode sc is one of the keys the keyboard pad takes */
 int wr_pad_keyboard_takes(int sc)
 {
     if (!g_kb_pad)
         return 0;
     for (size_t i = 0; i < sizeof k_kb_pad / sizeof k_kb_pad[0]; i++)
-        if (k_kb_pad[i].sc == sc)
+        if (k_kb_pad[i].sc == sc && kb_pad_entry_on(i))
             return 1;
     return 0;
 }
@@ -56,7 +66,7 @@ static uint64_t kb_pad_mask(void)
     const bool *st = SDL_GetKeyboardState(&n);
     uint64_t m = 0;
     for (size_t i = 0; i < sizeof k_kb_pad / sizeof k_kb_pad[0]; i++)
-        if (k_kb_pad[i].sc < n && st[k_kb_pad[i].sc])
+        if (k_kb_pad[i].sc < n && st[k_kb_pad[i].sc] && kb_pad_entry_on(i))
             m |= 1ull << k_kb_pad[i].ctl;
     return m;
 }
