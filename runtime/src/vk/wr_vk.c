@@ -18,6 +18,45 @@ WR_VK_DEV_FUNCS(X)
 static PFN_vkCreateInstance p_vkCreateInstance;
 static PFN_vkGetInstanceProcAddr p_gipa;
 
+/* Portability drivers (MoltenVK on macOS) are only listed by the loader when the instance asks for them, and a
+ * device that has VK_KHR_portability_subset must enable it. Both are used only where the driver offers them, so
+ * other platforms are unchanged. Spelled out: older headers lack the first, the second is a beta extension. */
+#ifndef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+#define VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME "VK_KHR_portability_enumeration"
+#define VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR 0x00000001
+#endif
+#define WR_VK_PORTABILITY_SUBSET "VK_KHR_portability_subset"
+
+static int instance_has_ext(const char *name)
+{
+    PFN_vkEnumerateInstanceExtensionProperties f =
+        (PFN_vkEnumerateInstanceExtensionProperties)p_gipa(NULL, "vkEnumerateInstanceExtensionProperties");
+    uint32_t n = 0;
+    if (!f || f(NULL, &n, NULL) != VK_SUCCESS || !n)
+        return 0;
+    VkExtensionProperties *e = (VkExtensionProperties *)calloc(n, sizeof *e);
+    int found = 0;
+    if (e && f(NULL, &n, e) == VK_SUCCESS)
+        for (uint32_t i = 0; i < n && !found; i++)
+            found = !strcmp(e[i].extensionName, name);
+    free(e);
+    return found;
+}
+
+static int device_has_ext(VkPhysicalDevice d, const char *name)
+{
+    uint32_t n = 0;
+    if (vkEnumerateDeviceExtensionProperties(d, NULL, &n, NULL) != VK_SUCCESS || !n)
+        return 0;
+    VkExtensionProperties *e = (VkExtensionProperties *)calloc(n, sizeof *e);
+    int found = 0;
+    if (e && vkEnumerateDeviceExtensionProperties(d, NULL, &n, e) == VK_SUCCESS)
+        for (uint32_t i = 0; i < n && !found; i++)
+            found = !strcmp(e[i].extensionName, name);
+    free(e);
+    return found;
+}
+
 wr_vk g_vk;
 
 /* frame dumps (wr_vk_dump_target / _swap): up to two per frame (an F12
@@ -341,6 +380,14 @@ int wr_vk_init(SDL_Window *window, int vsync)
     ii.pApplicationInfo = &app;
     ii.enabledExtensionCount = next;
     ii.ppEnabledExtensionNames = ext;
+    const char *iext[32];
+    if (next < 31 && instance_has_ext(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        memcpy(iext, ext, next * sizeof *ext);
+        iext[next] = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+        ii.enabledExtensionCount = next + 1;
+        ii.ppEnabledExtensionNames = iext;
+        ii.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    }
     const char *layer = "VK_LAYER_KHRONOS_validation";
     const char *val = getenv("WR_VK_VALIDATION");
     if (val && *val == '1') {
@@ -422,11 +469,11 @@ int wr_vk_init(SDL_Window *window, int vsync)
     qi.queueFamilyIndex = g_vk.qfamily;
     qi.queueCount = 1;
     qi.pQueuePriorities = &prio;
-    const char *dext[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const char *dext[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME, WR_VK_PORTABILITY_SUBSET };
     VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qi;
-    dci.enabledExtensionCount = 1;
+    dci.enabledExtensionCount = device_has_ext(g_vk.phys, WR_VK_PORTABILITY_SUBSET) ? 2 : 1;
     dci.ppEnabledExtensionNames = dext;
     VK_CHECK(vkCreateDevice(g_vk.phys, &dci, NULL, &g_vk.dev), "vkCreateDevice");
 #define X(n) n = (PFN_##n)vkGetDeviceProcAddr(g_vk.dev, #n);
