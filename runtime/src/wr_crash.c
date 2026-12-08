@@ -17,7 +17,7 @@
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
-#elif defined(__GLIBC__)
+#elif defined(__GLIBC__) || defined(__APPLE__)
 #  include <dlfcn.h>
 #  include <execinfo.h>
 #elif defined(__ANDROID__)
@@ -67,7 +67,7 @@ static void report(const char *what, uintptr_t fault)
         wr_log("guest stack:%s", line);
     }
     wr_icall_trace_dump();
-#if defined(__GLIBC__) || defined(__ANDROID__)
+#if defined(__GLIBC__) || defined(__ANDROID__) || defined(__APPLE__)
     void *frames[48];
     int n = backtrace(frames, 48);
     for (int i = 0; i < n; i++) {
