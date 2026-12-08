@@ -307,6 +307,15 @@ void media_decoder_close(MediaDecoder *d)
 uint32_t media_probe_length_ms(const char *path)
 {
     MediaDecoder *d = media_decoder_open(path);
+    /* An MP3 without a Xing / Info / VBRI header (many CBR files) has no length in its header: count its frames
+     * (headers only, no decoding - a few ms a song). Without it a player guessed the length and cut songs off or
+     * started the next one late (GTA 2 Android #14: MP3 played wrong, the same songs as Ogg fine). Only here, not in
+     * media_decoder_open: that also runs on the audio thread at the end of a song. */
+    if (d && d->kind == K_MP3 && !d->frames) {
+        drmp3_uint64 n = 0;
+        if (drmp3_get_mp3_and_pcm_frame_count(&d->mp3, NULL, &n) && n)
+            d->frames = n;
+    }
     uint32_t ms = d ? media_decoder_length_ms(d) : 0;
     media_decoder_close(d);
     return ms;
