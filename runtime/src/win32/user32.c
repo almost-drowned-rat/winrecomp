@@ -72,6 +72,17 @@ int wr_platform_init(void)
     /* SIGINT/SIGTERM must end the process, not become an SDL quit event a
      * hung guest never reads. */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#if defined(__APPLE__)
+    /* macOS: a release ships MoltenVK beside the game (no Vulkan loader installed); SDL only looks in the system's
+     * places, so point it there. A library the player chose (SDL_VULKAN_LIBRARY) wins. */
+    if (!SDL_GetHint(SDL_HINT_VULKAN_LIBRARY)) {
+        const char *base = SDL_GetBasePath();
+        char mvk[1024];
+        snprintf(mvk, sizeof mvk, "%slibMoltenVK.dylib", base ? base : "");
+        if (base && SDL_GetPathInfo(mvk, NULL))
+            SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, mvk);
+    }
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
         wr_log("platform: SDL_Init failed: %s", SDL_GetError());
         return 0;
